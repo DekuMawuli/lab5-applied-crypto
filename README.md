@@ -50,8 +50,18 @@ Source repository: <https://github.com/DekuMawuli/lab5-applied-crypto>
 - Run them: `.venv/bin/python -m pytest crypto_client/ --ignore=crypto_client/tests/test_ui_common.py`
   (`test_ui_common.py` passes separately — see Lab 4's `results/ROUND_TRIP.md`
   for why it can't run in the same process here).
-- `results/` (this lab's own, once the exchange with the instructor is done)
-  will hold the decrypted image from "Lab 5 from Perk" and the encrypted
-  image sent to "Lab 5 to perk". Key material is never committed
-  (`.key`/`.hmackey`/`keypair.txt`/`config.local.json`/the El Gamal-encrypted
-  key exchange files are all gitignored).
+- `from_perk/mdeku_mperkin2_image.jpg` — the image from "Lab 5 from Perk",
+  decrypted with the AES key recovered from `mdeku_mperkin2_encrypted_aes_key.txt`
+  via `keypair.txt` (this student's El Gamal private key). Verified as a
+  valid 474x474 JPEG.
+- `to_perk/image.png` and `to_perk/mperkin2_mdeku_image.png.enc` — the image
+  encrypted for the instructor and uploaded to "Lab 5 to perk" (along with
+  `mperkin2_mdeku_encrypted_aes_key.txt`, the El Gamal-encrypted AES key for
+  `mperkin2`, verified via his real certificate, pubkey `1034503561`). A
+  local round trip (`crypto_ops.decrypt_local` on the ciphertext) confirmed
+  the encrypted file decrypts back to byte-identical `image.png` before
+  upload.
+- Key material is never committed (`.key`/`.hmackey`/`keypair.txt`/
+  `config.local.json`/the El Gamal-encrypted key exchange files are all
+  gitignored); only the two required images are tracked, as explicit
+  exceptions to the blanket `*.enc` rule.
