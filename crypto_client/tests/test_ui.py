@@ -134,6 +134,96 @@ def test_decrypt_received_key_recovers_aes_key_with_private_key(tk_root, monkeyp
     assert tab._received_aes_key_b64 == original_key_b64
 
 
+def test_decrypt_received_key_never_shows_key_in_status(tk_root, monkeypatch, tmp_path):
+    tab = _make_lab4_tab(tk_root)
+
+    priv = 999331
+    pub = pow(tab._ca_info.alpha, priv, tab._ca_info.p)
+    original_key_b64 = base64.b64encode(os.urandom(32)).decode()
+    lines = encode_b64_string(original_key_b64, pub, tab._ca_info.p, tab._ca_info.alpha)
+
+    key_file = tmp_path / "received_key.txt"
+    key_file.write_bytes(("\r\n".join(lines) + "\r\n").encode("ascii"))
+    tab._received_key_file.set(str(key_file))
+
+    keypair_file = tmp_path / "keypair.txt"
+    keypair_file.write_text(f"PRIVATE KEY (do not share): {priv}\n")
+    monkeypatch.setattr("crypto_client.ui.KEYPAIR_PATH", keypair_file)
+
+    tab._on_decrypt_received_key()
+
+    assert tab._received_aes_key_b64 == original_key_b64
+    assert original_key_b64 not in tab.status.get(), "the recovered AES key must never appear in the status bar"
+
+
+def test_decrypt_received_key_rejects_malformed_file(tk_root, monkeypatch, tmp_path):
+    tab = _make_lab4_tab(tk_root)
+
+    key_file = tmp_path / "received_key.txt"
+    key_file.write_bytes(b"not a valid key file\r\n")
+    tab._received_key_file.set(str(key_file))
+
+    keypair_file = tmp_path / "keypair.txt"
+    keypair_file.write_text("PRIVATE KEY (do not share): 999331\n")
+    monkeypatch.setattr("crypto_client.ui.KEYPAIR_PATH", keypair_file)
+
+    tab._on_decrypt_received_key()
+
+    assert tab._received_aes_key_b64 is None
+    assert "error" in tab.status.get().lower() or "decode" in tab.status.get().lower()
+
+
+def test_decrypt_received_key_clears_stale_key_on_failed_retry(tk_root, monkeypatch, tmp_path):
+    tab = _make_lab4_tab(tk_root)
+
+    priv = 999331
+    pub = pow(tab._ca_info.alpha, priv, tab._ca_info.p)
+    original_key_b64 = base64.b64encode(os.urandom(32)).decode()
+    lines = encode_b64_string(original_key_b64, pub, tab._ca_info.p, tab._ca_info.alpha)
+
+    good_key_file = tmp_path / "good_key.txt"
+    good_key_file.write_bytes(("\r\n".join(lines) + "\r\n").encode("ascii"))
+    tab._received_key_file.set(str(good_key_file))
+
+    keypair_file = tmp_path / "keypair.txt"
+    keypair_file.write_text(f"PRIVATE KEY (do not share): {priv}\n")
+    monkeypatch.setattr("crypto_client.ui.KEYPAIR_PATH", keypair_file)
+
+    tab._on_decrypt_received_key()
+    assert tab._received_aes_key_b64 == original_key_b64
+
+    bad_key_file = tmp_path / "bad_key.txt"
+    bad_key_file.write_bytes(b"garbage\r\n")
+    tab._received_key_file.set(str(bad_key_file))
+
+    tab._on_decrypt_received_key()
+
+    assert tab._received_aes_key_b64 is None, (
+        "a failed retry must not leave the previous key active for Decrypt File with AES Key"
+    )
+
+
+def test_generate_aes_key_warns_when_replacing_an_already_sent_key(tk_root, monkeypatch, tmp_path):
+    tab = _make_lab4_tab(tk_root)
+    monkeypatch.setattr("crypto_client.ui.CONFIG_DIR", tmp_path)
+
+    tab._on_generate_aes_key()
+    assert tab._aes_key_exported is False
+    first_key = tab._aes_key_b64
+
+    tab._verified_cert = cert_module.Certificate(
+        p=tab._ca_info.p, alpha=tab._ca_info.alpha, username="bob", public_key=5
+    )
+    tab._on_encrypt_key_for_recipient()
+    assert tab._aes_key_exported is True
+
+    tab._on_generate_aes_key()
+
+    assert tab._aes_key_b64 != first_key
+    assert "already sent" in tab.status.get() or "already used" in tab.status.get()
+    assert tab._aes_key_exported is False
+
+
 def test_decrypt_file_with_recovered_key_matches_original(tk_root, tmp_path):
     tab = _make_lab4_tab(tk_root)
     key = os.urandom(32)

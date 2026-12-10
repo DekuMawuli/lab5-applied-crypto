@@ -14,7 +14,7 @@ from crypto_client.ca_info import load_ca_info
 from crypto_client.companions import companion_path
 from crypto_client.config import load_config
 from crypto_client.crypto_ops import MAX_PLAINTEXT_LEN
-from crypto_client.elgamal import decode_b64_lines, encode_b64_string
+from crypto_client.elgamal import decode_b64_lines, encode_b64_string, parse_key_file
 from crypto_client.keypair import load_private_key
 from crypto_client.ui_common import WorkerPanel
 
@@ -182,6 +182,7 @@ class Lab4Tab(ttk.Frame, WorkerPanel):
         self.username = username
         self.cert_username = tk.StringVar()
         self._aes_key_b64: str | None = None
+        self._aes_key_exported: bool = False
         self._verified_cert: cert.Certificate | None = None
         self._ca_info = load_ca_info(CA_INFO_PATH)
 
@@ -280,10 +281,25 @@ class Lab4Tab(ttk.Frame, WorkerPanel):
         self._run_in_background(work)
 
     def _on_generate_aes_key(self):
+        # Warn, but don't block: generating a replacement key after the previous
+        # one was already sent to a recipient and/or used to encrypt a file
+        # means the two outgoing artifacts (key, file) no longer match unless
+        # both are regenerated with the new key.
+        stale_pair_warning = self._aes_key_exported
+        self._aes_key_exported = False
+
         self._aes_key_b64 = crypto_ops.generate_aes_key_b64()
         out_path = str(CONFIG_DIR / "aes_key.b64.txt")
         Path(out_path).write_text(self._aes_key_b64)
-        self._set_status("ok", f"Key written -> {out_path}")
+
+        if stale_pair_warning:
+            self._set_status(
+                "failed",
+                f"Key written -> {out_path} (previous key was already sent/used -- "
+                "re-encrypt the key and file for the recipient with this new key).",
+            )
+        else:
+            self._set_status("ok", f"Key written -> {out_path}")
 
     def _on_encrypt_key_for_recipient(self):
         if self._aes_key_b64 is None:
@@ -300,6 +316,7 @@ class Lab4Tab(ttk.Frame, WorkerPanel):
         # they can differ if the field was edited after the last successful fetch.
         out_path = str(CONFIG_DIR / f"{self._verified_cert.username}_encrypted_key.txt")
         Path(out_path).write_bytes(("\r\n".join(lines) + "\r\n").encode("ascii"))
+        self._aes_key_exported = True
         self._set_status("ok", f"Encrypted -> {out_path}")
 
     def _on_browse_file_to_encrypt(self):
@@ -324,6 +341,7 @@ class Lab4Tab(ttk.Frame, WorkerPanel):
         encrypted = crypto_ops.encrypt_file(key, plaintext)
         out_path = companion_path(path, "enc")
         Path(out_path).write_bytes(encrypted)
+        self._aes_key_exported = True
         self._set_status("ok", f"Encrypted -> {out_path}")
 
     def _on_browse_received_key_file(self):
@@ -336,23 +354,34 @@ class Lab4Tab(ttk.Frame, WorkerPanel):
         if not path or not os.path.exists(path):
             self._set_status("error", "Choose a received key file that exists first.")
             return
+
+        # Clear any previously recovered key before this attempt even starts: if
+        # parsing or validation below fails, a stale key from an earlier,
+        # different file must never be left behind for "Decrypt File with AES
+        # Key" to pick up.
+        self._received_aes_key_b64 = None
+
         try:
             private_key = load_private_key(KEYPAIR_PATH)
         except (FileNotFoundError, ValueError) as e:
             self._set_status("error", f"Could not load private key: {e}")
             return
 
-        lines = [line for line in Path(path).read_bytes().decode("ascii").split("\r\n") if line]
-        if len(lines) != 11:
-            self._set_status("error", "Expected 11 lines in the received key file.")
-            return
-
         try:
-            self._received_aes_key_b64 = decode_b64_lines(lines, private_key, self._ca_info.p)
+            lines = parse_key_file(Path(path).read_bytes(), self._ca_info.p)
+            recovered_b64 = decode_b64_lines(lines, private_key, self._ca_info.p)
+            recovered_bytes = base64.b64decode(recovered_b64, validate=True)
         except Exception as e:
             self._set_status("error", f"Could not decode key: {e}")
             return
-        self._set_status("ok", f"Recovered key: {self._received_aes_key_b64}")
+        if len(recovered_bytes) != 32:
+            self._set_status("error", "Recovered key did not decode to 32 bytes.")
+            return
+
+        # Never show the recovered key itself in the status bar -- it's the
+        # same AES key that protects the file about to be decrypted.
+        self._received_aes_key_b64 = recovered_b64
+        self._set_status("ok", "Key recovered and validated (32 bytes).")
 
     def _on_browse_file_to_decrypt(self):
         path = filedialog.askopenfilename()

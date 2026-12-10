@@ -8,6 +8,8 @@ import secrets
 
 GROUP_LEN = 4
 B64_KEY_LEN = 44
+LINE_LEN = 12  # base64 chars encoding one 8-byte (sigma, y2) pair
+NUM_LINES = 11
 
 
 def encrypt_uint32(m: int, recipient_public_key: int, p: int, alpha: int) -> tuple[int, int]:
@@ -32,6 +34,38 @@ def encode_b64_string(b64_text: str, recipient_public_key: int, p: int, alpha: i
         sigma, y2 = encrypt_uint32(m, recipient_public_key, p, alpha)
         packed = sigma.to_bytes(4, "big") + y2.to_bytes(4, "big")
         lines.append(base64.b64encode(packed).decode("ascii"))
+    return lines
+
+
+def parse_key_file(raw: bytes, p: int) -> list[str]:
+    """Strictly validate a received El Gamal key file (Lab 5 requirements_v2
+    item): exactly 11 CRLF-terminated 12-character base64 lines and nothing
+    else, each decoding to an 8-byte (sigma, y2) pair within the field
+    (1 <= sigma < p, 0 <= y2 < p). Raises ValueError describing the first
+    violation found; returns the 11 base64 lines on success."""
+    try:
+        text = raw.decode("ascii")
+    except UnicodeDecodeError as e:
+        raise ValueError(f"file is not ASCII: {e}") from e
+    if not text.endswith("\r\n"):
+        raise ValueError("file must end with CRLF")
+    lines = text[:-2].split("\r\n")
+    if len(lines) != NUM_LINES:
+        raise ValueError(f"expected {NUM_LINES} lines, got {len(lines)}")
+    for i, line in enumerate(lines, start=1):
+        if len(line) != LINE_LEN:
+            raise ValueError(f"line {i}: expected {LINE_LEN} base64 characters, got {len(line)}")
+        try:
+            pair = base64.b64decode(line, validate=True)
+        except Exception as e:
+            raise ValueError(f"line {i}: invalid base64: {e}") from e
+        if len(pair) != 8:
+            raise ValueError(f"line {i}: expected 8 decoded bytes, got {len(pair)}")
+        sigma, y2 = int.from_bytes(pair[:4], "big"), int.from_bytes(pair[4:], "big")
+        if not (1 <= sigma < p):
+            raise ValueError(f"line {i}: sigma out of range")
+        if not (0 <= y2 < p):
+            raise ValueError(f"line {i}: y2 out of range")
     return lines
 
 
