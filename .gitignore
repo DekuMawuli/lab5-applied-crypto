@@ -1,0 +1,31 @@
+.DS_Store
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+
+# Real server connection details (keep username out of the shared repo per spec section 11)
+config.local.json
+
+# Private El Gamal key for this course (never share this)
+keypair.txt
+
+# Generated key/encryption/HMAC/certificate artifacts (not source, regenerated per run)
+*.enc
+*.key
+*.hmac
+*.hmackey
+*.cert.tmp
+
+# Generated AES key material and El Gamal-encrypted key files (Lab 4) -- the
+# plaintext key must never sit next to its ciphertext in the shared repo.
+# These are regenerated artifacts for the shared Google Drive exchange, not
+# source, following the <recipient>_<sender>_<description> naming convention.
+aes_key*.txt
+*_encrypted_key.txt
+*_AES_enc_key.txt
+*_lab4test.txt.enc
+
+# Submission zip (a packaged copy of this repo; not itself source)
+*.zip
